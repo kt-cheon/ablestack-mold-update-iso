@@ -1,5 +1,8 @@
 #!/bin/bash
 set -euo pipefail
+exec 3>/dev/null
+MOLD_HA_OPTS=()
+FOREGROUND=0
 
 # ISO의 위치를 기준으로 동작하며 ISO에는 파일을 쓰지 않는다.
 HOST_PACKAGES=()
@@ -38,6 +41,7 @@ usage() {
 
   기본 동작       현재 호스트와 이 호스트에서 실행 중인 ccvm 업데이트
   --check         RPM/설치 상태/의존성 확인만 수행 (설치 및 서비스 재시작 없음)
+  --no-ha         Mold 클러스터 및 호스트 HA 제어 생략
   --role ccvm     현재 머신의 CCVM 패키지만 처리 (원격 실행 시 내부 사용)
   -h, --help      도움말
 
@@ -53,6 +57,11 @@ parse_args() {
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --check) CHECK_ONLY=1; shift ;;
+            --no-ha) MOLD_HA_OPTS+=("$1"); shift ;;
+            --foreground) FOREGROUND=1; shift ;;
+            --api-url|--domain|--host-id|--ca-file|--signature-algorithm)
+                [ "$#" -ge 2 ] || { echo "$1 requires a value" >&2; exit 2; }
+                MOLD_HA_OPTS+=("$1" "$2"); shift 2 ;;
             --role)
                 [ "$#" -ge 2 ] || { echo '--role 값이 필요합니다.' >&2; exit 2; }
                 ROLE="$2"; shift 2 ;;
@@ -86,7 +95,12 @@ init_logging() {
 
 acquire_lock() {
     command -v flock >/dev/null 2>&1 || fail 'flock 명령을 찾을 수 없습니다.'
-    exec 9>/run/lock/ablestack-mold-update.lock
+    if [ -n "${ABLESTACK_UPDATE_LOCK_FD:-}" ]; then
+        case "$ABLESTACK_UPDATE_LOCK_FD" in *[!0-9]*) fail 'Invalid inherited lock';; esac
+        exec 9>&"$ABLESTACK_UPDATE_LOCK_FD"
+    else
+        exec 9>/run/lock/ablestack-update.lock
+    fi
     flock -n 9 || fail '이 머신에서 다른 Mold 업데이트가 실행 중입니다.'
 }
 
@@ -210,9 +224,10 @@ resolve_rpms() {
 
 detect_ccvm() {
     local domains state cluster_status owner local_nodes
+    local standalone="${ABLESTACK_MOLD_UPDATE_STANDALONE:-0}"
     RUNNING_CCVM=0
     [ "$ROLE" = host ] || return 0
-    if command -v pcs >/dev/null 2>&1; then
+    if [ "$standalone" -eq 0 ] && command -v pcs >/dev/null 2>&1; then
         if cluster_status="$(LC_ALL=C pcs status --full)"; then
             owner="$(printf '%s\n' "$cluster_status" | awk -v resource="$CCVM_RESOURCE_ID" '
                 {
@@ -242,11 +257,13 @@ detect_ccvm() {
         fi
     fi
     if ! command -v virsh >/dev/null 2>&1; then
+        [ "$standalone" -eq 0 ] || fail '로컬 CCVM 상태를 확인하려면 virsh가 필요합니다.'
         log 'virsh 없음: 현재 호스트만 업데이트합니다.'
         return 0
     fi
     domains="$(LC_ALL=C virsh -c qemu:///system list --all --name)" || fail '로컬 VM 목록 조회 실패'
     if ! printf '%s\n' "$domains" | grep -Fxq ccvm; then
+        [ "$standalone" -eq 0 ] || fail 'Standalone 구성에 로컬 CCVM이 없습니다.'
         log '이 호스트에 ccvm 없음: 현재 호스트만 업데이트합니다.'
         return 0
     fi
@@ -255,6 +272,7 @@ detect_ccvm() {
         RUNNING_CCVM=1
         log "이 호스트에서 ccvm 실행 중: SSH 대상 $CCVM_HOST"
     else
+        [ "$standalone" -eq 0 ] || fail "로컬 CCVM 상태가 $state 입니다. CCVM 기동 후 다시 실행하세요."
         log "이 호스트의 ccvm 상태: $state. CCVM 단계를 생략합니다."
     fi
 }
@@ -345,6 +363,17 @@ prepare_ccvm() {
 main() {
     parse_args "$@"
     require_root
+    if [ "$ROLE" = host ] && [ "${ABLESTACK_HA_MANAGED:-0}" != 1 ]; then
+        acquire_lock
+        local launcher_dir launcher_script
+        launcher_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+        launcher_script="$launcher_dir/$(basename "${BASH_SOURCE[0]}")"
+        [ -f "$launcher_dir/mold-ha.py" ] || fail 'Place mold-ha.py next to update-mold.sh.'
+        local launcher_opts=(--script "$launcher_script" --kind mold --lock-fd 9 --log-file "$LOGFILE")
+        if [ "$CHECK_ONLY" -eq 1 ]; then launcher_opts+=(--check); fi
+        if [ "$FOREGROUND" -eq 1 ]; then launcher_opts+=(--foreground); fi
+        exec python3 -B "$launcher_dir/mold-ha.py" "${launcher_opts[@]}" "${MOLD_HA_OPTS[@]+${MOLD_HA_OPTS[@]}}"
+    fi
     init_logging
     trap cleanup EXIT
     trap 'exit 130' INT

@@ -1,5 +1,11 @@
 # Mold RPM 업데이트 ISO
 
+Mold와 일반 RPM을 함께 관리하는 새 ISO 빌더는
+[`../ablestack-update-iso`](../ablestack-update-iso/README.md)에 있습니다.
+새 빌드는 그 디렉터리의 `packages.json`에 host·scvm·ccvm별 대상을 명시합니다.
+동일 ISO에서 전체/Mold/기타 범위를 선택할 수 있으며 SCVM의 CloudStack 설치를 차단합니다.
+이 디렉터리의 기존 독립 실행 파일과 Git 이력은 보존합니다. 아래 설명은 기존 Mold 전용 형식입니다.
+
 이 ISO를 각 호스트에 마운트하고 `update/update-mold.sh`를 실행합니다. 호스트는 자신의
 `mold-common`, `mold-agent`를 업데이트합니다. 해당 호스트에서 `ccvm`이 실행 중이면
 SSH로 CCVM의 `mold-common`, `mold-management`, `mold-usage`, `mold-ui`를 먼저
@@ -21,12 +27,41 @@ RPM 업데이트 후 호스트는 `mold-agent`, CCVM은 `mold` 서비스를 재�
 상태를 확인합니다. OS 표시 이름 변경, dnf/rpm 차단, OS 전체 업데이트는 수행하지
 않습니다. 기존 `aspm`/`aspkg`가 있으면 이를 사용하고, 없으면 `dnf`/`rpm`을 사용합니다.
 
+## Mold 관리자 인증과 HA 제어
+
+HCI·VM에서는 각 호스트에서 `update/update-mold.sh` 실행 시 Mold 관리자 ID와 비밀번호를 입력합니다.
+비밀번호는 숨겨 입력하며 기본 API 주소는 `http://ccvm:8080/client/api`입니다.
+`--api-url URL`, `--domain DOMAIN`, `--host-id UUID`, `--ca-file FILE`,
+`--signature-algorithm sha256|sha1`로 환경에 맞게 지정할 수 있습니다.
+
+현재 클러스터와 소속 전체 호스트 HA를 끄고 API 작업 완료 및 상태를 확인한 다음
+Mold RPM/서비스 업데이트를 수행합니다. 설치 결과와 서비스 검증, Mold 전체 호스트
+Up/Enabled 검증이 모두 성공한 후 호스트 HA와 클러스터 HA를 순서대로 켜고
+HA Available까지 확인합니다. 실패하면 HA 자동 활성화를 중단합니다.
+부분 활성화 실패 시 다시 비활성화를 시도하며 API 장애 시 실제 상태를 확인합니다.
+
+기본 실행은 인증 후 백그라운드에서 진행합니다. `Mold update finished: completed.`가
+기록된 뒤 ISO를 해제하세요. `--foreground`로 완료까지 대기할 수 있으며,
+`--check`에서는 인증/HA 조회/RPM 검사만 하고 HA 설정이나 RPM을 변경하지 않습니다.
+현재 호스트의 작업 완료마다 HA를 다시 켜므로 한 호스트씩 순차 실행합니다.
+`--no-ha`를 지정하면 클러스터와 호스트 HA 상태를 유지하며 Mold API 인증 없이 실행합니다.
+
+Standalone은 `cluster.json`의 `clusterConfig.type`으로 판별합니다.
+Mold API 인증과 클러스터 HA 제어를 생략하고 로컬 libvirt의 CCVM을 먼저 업데이트합니다.
+
+Python 3와 ISO에 함께 포함되는 `update/mold-ha.py`가 필요합니다. 인증정보는 메모리와
+익명 파이프로만 전달하고 로그/명령행/환경변수/임시 파일에는 저장하지 않습니다.
+기존 API 키는 재사용하며 없을 때만 최초 쌍을 발급합니다. `--check`는 키도 발급하지 않습니다.
+기존 키를 회전하거나 API 접근 정책을 변경하지 않습니다. 모든 대상 호스트의 HA 제공자가
+이미 구성되어 있어야 합니다. PCS의 CCVM 이동 정책은 기존 동작을 유지합니다.
+
 ## 저장소 구조
 
 ```text
 ablestack-mold-update-iso/
 ├── build-mold-iso.sh
 ├── update-mold.sh
+├── mold-ha.py
 ├── README.md
 ├── .gitignore
 ├── rpms/                      # Mold RPM 5개 + 필요한 의존성 RPM
@@ -35,7 +70,7 @@ ablestack-mold-update-iso/
     └── test_mold_iso.py        # 로컬 검증용, Git 제외
 ```
 
-스크립트 두 개와 이 안내 문서는 같은 디렉터리에 있어야 합니다.
+빌드 스크립트, 업데이트 스크립트, `mold-ha.py`와 이 안내 문서는 같은 디렉터리에 있어야 합니다.
 `rpms/`와 `dist/`의 `.gitkeep`은 Git에서 빈 디렉터리 구조를 유지하는 파일입니다.
 RPM과 ISO 파일, 로컬 검증용 `tests/`는 `.gitignore`로 제외합니다. 이 저장소는 Cockpit 플러그인과
 별도로 사용할 수 있으며, ISO 빌드에 Cockpit 소스는 필요하지 않습니다.

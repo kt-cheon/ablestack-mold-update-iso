@@ -58,6 +58,7 @@ mkdir -p "$(dirname "$OUTPUT")"
 OUTPUT="$(cd "$(dirname "$OUTPUT")" && pwd -P)/$(basename "$OUTPUT")"
 [ ! -e "$OUTPUT" ] && [ ! -L "$OUTPUT" ] || fail "출력 파일이 이미 있습니다: $OUTPUT"
 [ -f "$SCRIPT_DIR/update-mold.sh" ] || fail 'update-mold.sh가 필요합니다.'
+[ -f "$SCRIPT_DIR/mold-ha.py" ] || fail 'mold-ha.py가 필요합니다.'
 [ -f "$SCRIPT_DIR/README.md" ] || fail 'README.md가 필요합니다.'
 bash -n "$SCRIPT_DIR/update-mold.sh"
 
@@ -114,6 +115,7 @@ trap 'exit 143' TERM
 ISO_ROOT="$WORK_DIR/iso-root"
 mkdir -p "$ISO_ROOT/update" "$ISO_ROOT/rpms"
 cp "$SCRIPT_DIR/update-mold.sh" "$ISO_ROOT/update/"
+cp "$SCRIPT_DIR/mold-ha.py" "$ISO_ROOT/update/"
 cp "$SCRIPT_DIR/README.md" "$ISO_ROOT/"
 chmod 755 "$ISO_ROOT/update/update-mold.sh"
 for rpm_path in "${SELECTED_RPMS[@]}"; do
