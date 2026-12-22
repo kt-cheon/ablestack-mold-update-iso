@@ -2,8 +2,10 @@
 set -euo pipefail
 
 # ISO의 위치를 기준으로 동작하며 ISO에는 파일을 쓰지 않는다.
-HOST_PACKAGES=(cloudstack-common cloudstack-agent)
-CCVM_PACKAGES=(cloudstack-common cloudstack-management cloudstack-usage cloudstack-ui)
+HOST_PACKAGES=()
+CCVM_PACKAGES=()
+RPM_PATHS=()
+RPM_NAMES=()
 
 LOGFILE="${LOGFILE:-/var/log/ablestack-mold-update.log}"
 CCVM_HOST="${CCVM_HOST:-ccvm}"
@@ -40,7 +42,8 @@ usage() {
   -h, --help      도움말
 
 RPM 경로: ISO 루트의 rpms/ 또는 AppStream/Packages/mold/ 또는 ISO 루트
-패키지별로 설치할 RPM을 하나씩 포함해야 합니다. 외부 저장소는 사용하지 않습니다.
+mold-* 또는 기존 cloudstack-* 계열의 대상 RPM을 패키지별로 하나씩 포함해야 합니다.
+외부 저장소는 사용하지 않습니다.
 deps/ 저장소가 있으면 필요한 의존성 RPM을 자동 설치합니다.
 CCVM_HOST 환경변수로 SSH 대상을 지정할 수 있습니다 (기본값: ccvm).
 EOF
@@ -167,22 +170,37 @@ detect_dependency_repo() {
         "--setopt=$DEPS_REPO_ID.skip_if_unavailable=False"
         "--setopt=$DEPS_REPO_ID.metadata_expire=0"
         "--setopt=$DEPS_REPO_ID.module_hotfixes=True"
-        "--setopt=$DEPS_REPO_ID.excludepkgs=cloudstack-common,cloudstack-agent,cloudstack-management,cloudstack-usage,cloudstack-ui")
+        "--setopt=$DEPS_REPO_ID.excludepkgs=mold-*,cloudstack*")
     log "ISO 의존성 저장소: $DEPS_DIR (필요한 패키지만 설치)"
 }
 
+read_mold_rpms() {
+    local path name prefix=cloudstack
+    while IFS= read -r -d '' path; do
+        name="$("$RPM_CMD" -qp --qf '%{NAME}' -- "$path")" || fail "RPM 읽기 실패: $path"
+        [ -n "$name" ] || fail "RPM 패키지 이름이 비어 있습니다: $path"
+        RPM_PATHS+=("$path")
+        RPM_NAMES+=("$name")
+        case "$name" in
+            mold-common|mold-agent|mold-management|mold-usage|mold-ui) prefix=mold ;;
+        esac
+    done < <(find "$RPM_DIR" -path "$ISO_ROOT/deps" -prune -o -type f -name '*.rpm' -print0)
+
+    HOST_PACKAGES=("$prefix-common" "$prefix-agent")
+    CCVM_PACKAGES=("$prefix-common" "$prefix-management" "$prefix-usage" "$prefix-ui")
+}
+
 resolve_rpms() {
-    local pkg path name selected count
+    local pkg i selected count
     RESOLVED_RPMS=()
     for pkg in "$@"; do
         selected=""
         count=0
-        while IFS= read -r -d '' path; do
-            name="$("$RPM_CMD" -qp --qf '%{NAME}' -- "$path")" || fail "RPM 읽기 실패: $path"
-            [ "$name" = "$pkg" ] || continue
-            selected="$path"
+        for ((i=0; i<${#RPM_NAMES[@]}; i++)); do
+            [ "${RPM_NAMES[i]}" = "$pkg" ] || continue
+            selected="${RPM_PATHS[i]}"
             count=$((count + 1))
-        done < <(find "$RPM_DIR" -type f -name '*.rpm' -print0)
+        done
         [ "$count" -gt 0 ] || fail "$pkg RPM을 찾지 못했습니다: $RPM_DIR"
         [ "$count" -eq 1 ] || fail "$pkg RPM이 $count 개입니다. 패키지별로 한 버전/아키텍처만 넣으세요."
         RESOLVED_RPMS+=("$selected")
@@ -335,6 +353,7 @@ main() {
     detect_iso_root
     detect_pkg_commands
     detect_dependency_repo
+    read_mold_rpms
     command -v systemctl >/dev/null 2>&1 || fail 'systemctl 명령을 찾을 수 없습니다.'
     if [ "$ROLE" = host ]; then
         TARGET_PACKAGES=("${HOST_PACKAGES[@]}")

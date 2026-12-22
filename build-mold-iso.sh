@@ -2,7 +2,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-PACKAGES=(cloudstack-common cloudstack-agent cloudstack-management cloudstack-usage cloudstack-ui)
+MOLD_COMPONENTS=(common agent management usage ui)
+RPM_PREFIX=cloudstack
 RPM_SOURCE=""
 OUTPUT=ablestack-mold-update.iso
 WORK_DIR=""
@@ -18,14 +19,14 @@ usage() {
     cat <<'EOF'
 사용법: bash build-mold-iso.sh --rpm-dir RPM_디렉터리 [--output 파일.iso]
 
-필요한 RPM: cloudstack-common, cloudstack-agent, cloudstack-management,
-           cloudstack-usage, cloudstack-ui (각 패키지별 한 버전/아키텍처)
+필요한 RPM: mold-common, mold-agent, mold-management, mold-usage, mold-ui
+           기존 cloudstack-* 5종도 지원합니다 (각 패키지별 한 버전/아키텍처).
 필요한 도구: rpm 또는 aspkg, xorriso 또는 genisoimage 또는 mkisofs
 추가 의존성 RPM이 있으면 createrepo_c 또는 createrepo도 필요합니다.
 
 마운트용 데이터 ISO를 생성합니다. root 권한은 필요하지 않습니다.
 기존 출력 파일은 덮어쓰지 않습니다. RPM은 하위 디렉터리도 검색합니다.
-필수 5종 이외의 RPM은 ISO의 deps/ 저장소에 포함합니다.
+Mold 제품 RPM 이외의 추가 패키지는 ISO의 deps/ 저장소에 포함합니다.
 EOF
 }
 
@@ -78,12 +79,14 @@ while IFS= read -r -d '' rpm_path; do
     INPUT_RPMS+=("$rpm_path")
     INPUT_NAMES+=("$name")
     case "$name" in
-        cloudstack-common|cloudstack-agent|cloudstack-management|cloudstack-usage|cloudstack-ui) ;;
+        mold-common|mold-agent|mold-management|mold-usage|mold-ui) RPM_PREFIX=mold ;;
+        mold-*|cloudstack*) ;;
         *) DEPENDENCY_RPMS+=("$rpm_path") ;;
     esac
 done < <(find "$RPM_SOURCE" -type f -name '*.rpm' -print0)
 
-for pkg in "${PACKAGES[@]}"; do
+for component in "${MOLD_COMPONENTS[@]}"; do
+    pkg="$RPM_PREFIX-$component"
     selected=""
     count=0
     for ((i=0; i<${#INPUT_RPMS[@]}; i++)); do

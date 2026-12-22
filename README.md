@@ -1,10 +1,12 @@
 # Mold RPM 업데이트 ISO
 
 이 ISO를 각 호스트에 마운트하고 `update/update-mold.sh`를 실행합니다. 호스트는 자신의
-`cloudstack-common`, `cloudstack-agent`를 업데이트합니다. 해당 호스트에서 `ccvm`이
-실행 중이면 SSH로 CCVM의 `cloudstack-common`, `cloudstack-management`,
-`cloudstack-usage`, `cloudstack-ui`를 먼저 업데이트합니다.
-CCVM에는 `cloudstack-agent`를 설치하거나 업데이트하지 않습니다.
+`mold-common`, `mold-agent`를 업데이트합니다. 해당 호스트에서 `ccvm`이 실행 중이면
+SSH로 CCVM의 `mold-common`, `mold-management`, `mold-usage`, `mold-ui`를 먼저
+업데이트합니다. SCVM은 대상에서 제외합니다. 구형 `cloudstack-*` 계열에도 같은 역할
+규칙을 적용합니다. 빌더와 실행기는 RPM 헤더에서 패키지 이름을 읽습니다.
+새 계열 패키지가 있으면 `mold-*` 5종을, 구형 계열만 있으면 `cloudstack-*` 5종을 사용합니다.
+빌드 날짜는 선택에 영향을 주지 않습니다.
 새 의존성 RPM도 같은 ISO에 포함할 수 있습니다. 각 머신은 ISO의 로컬 저장소에서
 자신에게 필요한 의존성을 선택해 Mold RPM과 같은 트랜잭션으로 설치합니다.
 
@@ -75,11 +77,11 @@ bash ./build-mold-iso.sh \
 │   └── update-mold.sh
 ├── README.md
 ├── rpms/
-│   ├── cloudstack-common-<버전>.rpm
-│   ├── cloudstack-agent-<버전>.rpm
-│   ├── cloudstack-management-<버전>.rpm
-│   ├── cloudstack-usage-<버전>.rpm
-│   └── cloudstack-ui-<버전>.rpm
+│   ├── mold-common-<버전>.rpm
+│   ├── mold-agent-<버전>.rpm
+│   ├── mold-management-<버전>.rpm
+│   ├── mold-usage-<버전>.rpm
+│   └── mold-ui-<버전>.rpm
 └── deps/                      # 추가 RPM이 있을 때만 생성
     ├── <의존성 패키지>.rpm
     └── repodata/
@@ -97,7 +99,7 @@ bash ./build-mold-iso.sh \
 이미 설치되어 있거나 ISO의 `deps/` 저장소에서 제공되어야 합니다.
 외부 저장소를 모두 끄고 ISO의 의존성 저장소만 활성화합니다. 이 저장소에 있는
 RPM을 일괄 설치하지 않고, 각 역할의 Mold 패키지가 요구하는 것만 설치하거나
-필요한 버전으로 업데이트합니다. 필수 Mold 5종은 의존성 저장소 후보에서 제외하므로
+필요한 버전으로 업데이트합니다. `mold-*`와 `cloudstack*`는 의존성 저장소 후보에서 제외하므로
 호스트에 관리 서버 패키지를 설치하거나 CCVM에 agent를 설치하지 않습니다.
 
 설치 전에 RPM의 버전/충돌/아키텍처를 확인하고, 의존성 저장소가 있으면 DNF의
@@ -144,7 +146,7 @@ ISO 루트의 마운트 경로를 입력합니다 (`update/` 경로가 아닙니
 `ks/config`, BaseOS, AppStream 저장소는 요구하지 않습니다.
 
 Mold 선택 시 표의 구분은 **Mold**로 표시합니다. 현재 버전은 호스트에 설치된
-`cloudstack-common`, 업데이트 버전은 ISO의 `cloudstack-common`에서 읽습니다.
+`mold-common` 또는 구형 `cloudstack-common`을 조회합니다. 대상 버전은 ISO의 해당 common RPM에서 읽습니다.
 `aspkg`를 우선 사용하고 없으면 `rpm`으로 조회하며, 패키지명과 아키텍처를 제외한
 `VERSION-RELEASE`만 표시합니다 (예: `4.23.0.0-Mold.Europa.202609111701.1`). **실행**을 누르면
 다시 검증한 뒤 ISO 내용을 `/opt/ABLESTACK_UPDATE`에 복사하고 그 안의
